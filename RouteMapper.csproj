@@ -1,25 +1,21 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
-	<PropertyGroup>
-		<OutputType>WinExe</OutputType>
-		<TargetFramework>net8.0-windows</TargetFramework>
-		<Nullable>enable</Nullable>
-		<UseWindowsForms>true</UseWindowsForms>
-		<ImplicitUsings>enable</ImplicitUsings>
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>RouteMapper</RootNamespace>
+    <AssemblyName>RouteMapper</AssemblyName>
 
-		<!-- ====== تنظیمات حیاتی برای انتشار صحیح WinForms ====== -->
-		<!-- 1. غیرفعال کردن Trimming (برای WinForms الزامی است) -->
-		<PublishTrimmed>false</PublishTrimmed>
-
-		<!-- 2. فعال کردن انتشار تک‌فایلی و خودکفا -->
-		<PublishSingleFile>true</PublishSingleFile>
-		<SelfContained>true</SelfContained>
-
-		<!-- 3. تعیین پلتفرم هدف (برای ویندوز 64 بیتی) -->
-		<RuntimeIdentifier>win-x64</RuntimeIdentifier>
-
-		<!-- 4. استخراج کتابخانه‌های نیتیو در حالت تک‌فایلی -->
-		<IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
-	</PropertyGroup>
+    <PublishTrimmed>false</PublishTrimmed>
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>true</SelfContained>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
 
 </Project>
