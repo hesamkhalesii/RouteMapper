@@ -6,7 +6,20 @@
 		<Nullable>enable</Nullable>
 		<UseWindowsForms>true</UseWindowsForms>
 		<ImplicitUsings>enable</ImplicitUsings>
-		<ApplicationManifest>app.manifest</ApplicationManifest>
+
+		<!-- ====== تنظیمات حیاتی برای انتشار صحیح WinForms ====== -->
+		<!-- 1. غیرفعال کردن Trimming (برای WinForms الزامی است) -->
+		<PublishTrimmed>false</PublishTrimmed>
+
+		<!-- 2. فعال کردن انتشار تک‌فایلی و خودکفا -->
+		<PublishSingleFile>true</PublishSingleFile>
+		<SelfContained>true</SelfContained>
+
+		<!-- 3. تعیین پلتفرم هدف (برای ویندوز 64 بیتی) -->
+		<RuntimeIdentifier>win-x64</RuntimeIdentifier>
+
+		<!-- 4. استخراج کتابخانه‌های نیتیو در حالت تک‌فایلی -->
+		<IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
 	</PropertyGroup>
 
 </Project>
