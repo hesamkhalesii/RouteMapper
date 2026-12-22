@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.11.0" />
+    <PackageReference Include="Esprima" Version="3.0.6" />
+    <PackageReference Include="NUglify" Version="1.24.1" />
+    <Compile Include="../../Core/AppLog.cs" Link="Core/AppLog.cs"/>
+    <Compile Include="../../Core/AiNodeCompactor.cs" Link="Core/AiNodeCompactor.cs"/>
+    <EmbeddedResource Include="../../Assets/AiCompactorWorker.cjs" LogicalName="RouteMapper.AiWorker.cjs"/>
+    <Compile Include="../../Core/AiSourceCompactor.cs" Link="Core/AiSourceCompactor.cs"/>
+    <Compile Include="../../Core/AiProjectExporter.cs" Link="Core/AiProjectExporter.cs"/>
+    <Compile Include="../../Core/AiExportFilter.cs" Link="Core/AiExportFilter.cs"/>
+    <Compile Include="../../Core/AiProjectMapBuilder.cs" Link="Core/AiProjectMapBuilder.cs"/>
+    <Compile Include="../../Core/PathRules.cs" Link="Core/PathRules.cs"/>
+    <Compile Include="../../Core/ProjectScanner.cs" Link="Core/ProjectScanner.cs"/>
+    <Compile Include="../../Core/MarkdownMapGenerator.cs" Link="Core/MarkdownMapGenerator.cs"/>
+    <Compile Include="../../Core/HtmlMapGenerator.cs" Link="Core/HtmlMapGenerator.cs"/>
+    <Compile Include="../../Core/AtomicOutput.cs" Link="Core/AtomicOutput.cs"/>
+    <Compile Include="../../Core/MapGenerationService.cs" Link="Core/MapGenerationService.cs"/>
+    <Compile Include="../../Infrastructure/ProjectWatcher.cs" Link="Infrastructure/ProjectWatcher.cs"/>
+    <Compile Include="../../Infrastructure/LiveReloadServer.cs" Link="Infrastructure/LiveReloadServer.cs"/>
+    <Compile Include="../../Models/MapModels.cs" Link="Models/MapModels.cs"/>
+    <EmbeddedResource Include="../../Assets/RouteMap.js" LogicalName="RouteMapper.View.js"/>
+    <EmbeddedResource Include="../../Assets/RouteMap.css" LogicalName="RouteMapper.View.css"/>
+  </ItemGroup>
+</Project>

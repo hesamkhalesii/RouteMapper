@@ -361,3 +361,13 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+# RouteMapper generated output
+RouteMap.html
+RouteMap.md
+RouteMap.txt
+.routemapper-*.tmp
+.routemapper-*.bak
+InstallerOutput/
+artifacts/
+
+AI-Export/

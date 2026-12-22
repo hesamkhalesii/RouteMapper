@@ -1,102 +1,164 @@
-﻿using RouteMapper.Core;
+using RouteMapper.Core;
 
 namespace RouteMapper.Infrastructure;
 
-public class ProjectWatcher : IDisposable
+public sealed record WatchBatch(string Root, long Generation, string[] Paths, bool FullScan);
+
+public sealed class ProjectWatcher : IDisposable
 {
-    private FileSystemWatcher? _watcher;
-    private System.Threading.Timer? _timer;
-    private string? _folder;
-    private readonly object _lock = new();
-
-    // پورت سرور Live که به HtmlMapGenerator تزریق می‌شود
-    public int LivePort { get; set; } = 0;
-
-    public event Action<string>? AutoRegenerated;
-
-    public void Watch(string folder)
+    private sealed class Session
     {
-        lock (_lock)
+        public readonly object Sync = new();
+        public readonly Dictionary<string, string> Paths = new(PathRules.Comparer);
+        public readonly SemaphoreSlim Signal = new(0, 1);
+        public readonly CancellationTokenSource Stop = new();
+        public readonly string Root;
+        public readonly long Generation;
+        public FileSystemWatcher? Watcher;
+        public bool FullScan;
+        public bool Stopped;
+        public Session(string root, long generation) { Root = root; Generation = generation; }
+    }
+
+    private readonly Func<WatchBatch, CancellationToken, Task> _callback;
+    private readonly object _sync = new();
+    private Session? _session;
+    private long _generation;
+    public ProjectWatcher(Func<WatchBatch, CancellationToken, Task> callback) => _callback = callback;
+    public bool IsWatching { get { lock (_sync) return _session is not null; } }
+    public bool IsCurrent(long generation) { lock (_sync) return _session?.Generation == generation; }
+
+    public bool Start(string root)
+    {
+        root = PathRules.NormalizeRoot(root);
+        lock (_sync)
         {
-            DisposeInternal();
-            _folder = folder;
+            if (_session is not null && PathRules.Comparer.Equals(_session.Root, root)) return true;
+            StopInternal();
+            var session = new Session(root, ++_generation);
             try
             {
-                _watcher = new FileSystemWatcher(folder)
+                var watcher = new FileSystemWatcher(root)
                 {
                     IncludeSubdirectories = true,
-                    NotifyFilter = NotifyFilters.FileName
-                                 | NotifyFilters.DirectoryName
-                                 | NotifyFilters.LastWrite
-                                 | NotifyFilters.Size,
-                    EnableRaisingEvents = true
+                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
+                    InternalBufferSize = 64 * 1024
                 };
-
-                _watcher.Changed += OnEvent;
-                _watcher.Created += OnEvent;
-                _watcher.Deleted += OnEvent;
-                _watcher.Renamed += (s, e) =>
+                session.Watcher = watcher;
+                watcher.Created += (_, e) => Enqueue(session, e.FullPath);
+                watcher.Deleted += (_, e) => Enqueue(session, e.FullPath);
+                watcher.Changed += (sender, e) =>
                 {
-                    if (IsOutput(e.Name) || IsOutput(e.OldName)) return;
-                    Schedule();
+                    // Directory metadata changes alone must not trigger subtree scans.
+                    if (!PathRules.TryRelative(session.Root, e.FullPath, out _) || Directory.Exists(e.FullPath)) return;
+                    Enqueue(session, e.FullPath);
                 };
-
-                _timer = new System.Threading.Timer(_ => Regenerate(), null, Timeout.Infinite, Timeout.Infinite);
+                watcher.Renamed += (_, e) => { Enqueue(session, e.OldFullPath); Enqueue(session, e.FullPath); };
+                watcher.Error += (_, e) =>
+                {
+                    AppLog.Error("FileSystemWatcher error; scheduling reconciliation.", e.GetException());
+                    EnqueueFull(session);
+                };
+                _session = session;
+                watcher.EnableRaisingEvents = true;
+                _ = Task.Run(() => WorkerAsync(session));
+                return true;
             }
-            catch { }
+            catch (Exception ex)
+            {
+                _session = null;
+                session.Watcher?.Dispose();
+                lock (session.Sync) { session.Stopped = true; session.Stop.Dispose(); session.Signal.Dispose(); }
+                AppLog.Error("Cannot start FileSystemWatcher: " + root, ex);
+                return false;
+            }
         }
     }
 
-    private void OnEvent(object sender, FileSystemEventArgs e)
+    private static void Signal(Session session)
     {
-        if (IsOutput(e.Name)) return;
-        Schedule();
+        if (session.Signal.CurrentCount == 0) session.Signal.Release();
     }
 
-    private static bool IsOutput(string? name)
+    private static void Enqueue(Session session, string fullPath)
     {
-        if (string.IsNullOrEmpty(name)) return false;
-        string fn = Path.GetFileName(name);
-        return fn.Equals("RouteMap.md", StringComparison.OrdinalIgnoreCase)
-            || fn.Equals("RouteMap.html", StringComparison.OrdinalIgnoreCase)
-            || fn.Equals("RouteMap.txt", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private void Schedule()
-    {
-        lock (_lock) _timer?.Change(1200, Timeout.Infinite);
-    }
-
-    private void Regenerate()
-    {
-        string? f;
-        int port;
-        lock (_lock)
+        try
         {
-            f = _folder;
-            port = LivePort;
+            if (!PathRules.TryRelative(session.Root, fullPath, out string relative)) return;
+            lock (session.Sync)
+            {
+                if (session.Stopped || session.Stop.IsCancellationRequested) return;
+                if (!session.FullScan) session.Paths[relative] = relative;
+                if (!session.FullScan && session.Paths.Count > 4096)
+                {
+                    session.Paths.Clear();
+                    session.FullScan = true; // bounded queue: recover with a single reconciliation.
+                }
+                Signal(session);
+            }
         }
+        catch (Exception ex) { AppLog.Error("Invalid watcher event.", ex); }
+    }
 
-        if (string.IsNullOrEmpty(f)) return;
-
-        if (MapGenerationService.GenerateAll(f, out _, out _, out _, port))
+    private static void EnqueueFull(Session session)
+    {
+        lock (session.Sync)
         {
-            AutoRegenerated?.Invoke(f);
+            if (session.Stopped || session.Stop.IsCancellationRequested) return;
+            session.FullScan = true;
+            session.Paths.Clear();
+            Signal(session);
         }
     }
 
-    public void Stop()
+    private async Task WorkerAsync(Session session)
     {
-        lock (_lock) DisposeInternal();
+        var ct = session.Stop.Token;
+        try
+        {
+            while (true)
+            {
+                await session.Signal.WaitAsync(ct);
+                await Task.Delay(500, ct); // finite coalescing window; continuous edits cannot starve the worker.
+                WatchBatch batch;
+                lock (session.Sync)
+                {
+                    batch = new(session.Root, session.Generation, session.Paths.Values.ToArray(), session.FullScan);
+                    session.Paths.Clear();
+                    session.FullScan = false;
+                }
+                if (!batch.FullScan && batch.Paths.Length == 0) continue;
+                for (int attempt = 0; attempt < 3; attempt++)
+                {
+                    try { await _callback(batch, ct); break; }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                    catch (Exception ex)
+                    {
+                        AppLog.Error($"Incremental scan failed (attempt {attempt + 1}).", ex);
+                        if (attempt < 2) await Task.Delay(700 * (attempt + 1), ct);
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex) { AppLog.Error("Watcher worker stopped.", ex); }
+        finally
+        {
+            // Callback delegates may still be unwinding; do not dispose synchronization
+            // primitives until the worker has stopped and no events can enqueue.
+            lock (session.Sync) { session.Stopped = true; session.Signal.Dispose(); session.Stop.Dispose(); }
+        }
     }
 
-    private void DisposeInternal()
+    public void Stop() { lock (_sync) StopInternal(); }
+
+    private void StopInternal()
     {
-        _watcher?.Dispose();
-        _watcher = null;
-        _timer?.Dispose();
-        _timer = null;
-        _folder = null;
+        var old = _session;
+        _session = null;
+        if (old is null) return;
+        lock (old.Sync) { if (!old.Stopped) old.Stop.Cancel(); }
+        old.Watcher?.Dispose();
     }
 
     public void Dispose() => Stop();
