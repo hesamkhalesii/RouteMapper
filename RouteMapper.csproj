@@ -1,5 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
-
+<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
@@ -8,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>RouteMapper</RootNamespace>
     <AssemblyName>RouteMapper</AssemblyName>
-
+    <Version>1.7.0</Version>
     <PublishTrimmed>false</PublishTrimmed>
     <PublishSingleFile>true</PublishSingleFile>
     <SelfContained>true</SelfContained>
@@ -17,5 +16,14 @@
     <DebugType>none</DebugType>
     <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
-
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.11.0" />
+    <PackageReference Include="Esprima" Version="3.0.6" />
+    <PackageReference Include="NUglify" Version="1.24.1" />
+    <Compile Remove="Tests\**\*.cs;artifacts\**\*.cs" />
+    <EmbeddedResource Include="Assets\AiCompactorWorker.cjs" LogicalName="RouteMapper.AiWorker.cjs" />
+    <EmbeddedResource Include="Assets\RouteMap.js" LogicalName="RouteMapper.View.js" />
+    <EmbeddedResource Include="Assets\RouteMap.css" LogicalName="RouteMapper.View.css" />
+  </ItemGroup>
 </Project>
