@@ -377,20 +377,22 @@
   let exportController=null,exportFolder='';
   let projectListLoading=false;
   function syncExportOptions(running=false){
-    const map=$('exportAiMode').value==='map';
-    $('exportAiBudgetFields').hidden=!map;
+    const mode=$('exportAiMode').value, map=['map','semantic'].includes(mode), audit=mode==='audit', budgeted=map||audit;
+    $('exportAiBudgetFields').hidden=!budgeted;
     $('exportAiSourceHint').hidden=map;
-    const combined=map&&!!$('exportAiCompanion').value;
+    $('exportAiSourceHint').textContent=audit?'تمام بدنه‌ها و خطوط حفظ می‌شوند؛ فقط فاصله غیرضروری حذف می‌شود. نقشه ارتباطات خودکار است. اگر از بودجه عبور کند، هیچ کدی حذف نمی‌شود.':'سورس اختصاصی فشرده می‌شود، اما ممکن است از محدودیت طول DeepSeek عبور کند.';
+    const combined=budgeted&&!!$('exportAiCompanion').value;
     if(combined)$('exportAiProjects').value='2';
-    $('exportAiCompanion').disabled=running||!map||projectListLoading;
-    $('exportAiLoadProjects').disabled=running||!map||projectListLoading;
-    $('exportAiProjects').disabled=running||!map||combined;
-    $('exportAiBudget').disabled=running||!map;
-    $('exportAiIncludeMap').disabled=running||map;
-    $('exportAiExcludeBinaryMap').disabled=running||map;
+    $('exportAiCompanion').disabled=running||!budgeted||projectListLoading;
+    $('exportAiLoadProjects').disabled=running||!budgeted||projectListLoading;
+    $('exportAiProjects').disabled=running||!budgeted||combined;
+    $('exportAiBudget').disabled=running||!budgeted;
+    $('exportAiIncludeMap').disabled=running||budgeted;
+    $('exportAiExcludeBinaryMap').disabled=running||budgeted;
     $('exportAiCount').disabled=running||map;
-    if(map){
+    if(budgeted){
       const count=Number($('exportAiProjects').value),total=Number($('exportAiBudget').value);
+      if(audit){$('exportAiBudgetHint').textContent='بودجه هشدار: '+(total/1000).toLocaleString()+' KB برای مجموع پروژه‌ها. هیچ بدنه‌ای برای رعایت بودجه حذف نمی‌شود.';return;}
       $('exportAiBudgetHint').textContent=combined?'بودجه مشترک '+(total/1000).toLocaleString()+' KB: هر دو پروژه در یک MD، با تخصیص خودکار بودجه بر اساس ساختار. سقف وب تجربی است.':Number.isInteger(count)&&count>=1&&count<=20?
         'سهم هر پروژه: '+(Math.floor(total/count)/1000).toLocaleString()+' KB | هر پروژه را با همین تنظیمات جداگانه Export کنید و MDها را در یک گفتگوی جدید ارسال کنید. این بودجه تجربی است، نه سقف رسمی یا تضمینی.':
         'تعداد پروژه‌ها باید بین ۱ تا ۲۰ باشد.';
@@ -423,7 +425,7 @@
       select.replaceChildren(empty);
       for(const p of data.projects||[]){const o=document.createElement('option');o.value=p.id;o.textContent=p.root;select.append(o);}
       if((data.projects||[]).some(p=>p.id===old))select.value=old;
-      $('exportAiCompanionHint').textContent=(data.projects||[]).length?'پروژه دوم را انتخاب کنید. هر دو نقشه با یک Export ذخیره می‌شوند.':'پروژه دیگری در این اجرای RouteMapper ثبت نشده است؛ ابتدا آن را اسکن کنید.';
+      $('exportAiCompanionHint').textContent=(data.projects||[]).length?'پروژه دوم را انتخاب کنید. هر دو پروژه با یک Export ذخیره می‌شوند.':'پروژه دیگری در این اجرای RouteMapper ثبت نشده است؛ ابتدا آن را اسکن کنید.';
     }catch(e){$('exportAiCompanionHint').textContent='فهرست پروژه‌ها دریافت نشد: '+e.message;}
     finally{projectListLoading=false;syncExportOptions(!!exportController);}
   }
@@ -459,9 +461,10 @@
       $('exportAiResult').hidden=false;
       $('exportAiCopyPath').hidden=false;
       $('exportAiStatus').textContent='Export تکمیل شد: '+r.files+' فایل، '+r.parts+' Markdown، '+r.skipped+' مورد مستثنا.'+(r.unreadable?' هشدار: '+r.unreadable+' مورد خوانده نشد؛ Log را بررسی کنید.':'');
-      if(r.mode==='map'){
+      if(r.mode==='map'||r.mode==='semantic'){
         const kb=n=>(Number(n||0)/1000).toFixed(2);
         $('exportAiStatus').textContent+=' | نقشه تحلیلی: '+kb(r.bytes)+' / '+kb(r.budgetBytes)+' KB '+(r.combinedProjects===2?'بودجه مشترک دو پروژه':'سهم این پروژه (کل گفتگو '+kb(r.sharedBudgetBytes)+' KB برای '+r.projectCount+' پروژه)')+'. '+r.mapDetailedFiles+' مسیر با اطلاعات تحلیلی؛ '+r.mapFactsIncluded+' از '+r.mapFactsAvailable+' واقعیت ساختاری انتخاب شد. '+r.dependencyFilesSkipped+' فایل عمومی/تولیدی حذف شد.';
+        if(r.mode==='semantic')$('exportAiStatus').textContent+=' | '+r.mapLogicIncluded+' گزیده منطق از '+r.mapLogicCandidates+'؛ '+r.mapBodiesIncluded+' بدنه کامل؛ '+r.mapSchemaIncluded+' واقعیت دیتابیس از '+r.mapSchemaCandidates+'؛ '+r.mapLogicFiles+' مسیر با منطق.';
         if(r.mapParserFallbacks)$('exportAiStatus').textContent+=' | '+r.mapParserFallbacks+' فایل فقط مسیر یا اطلاعات ناقص دارند.';
         $('exportAiReport').textContent='خروجی نقشه است، نه سورس کامل. تخمین توکن: '+r.estimatedTokens+' (غیررسمی).\n'+(r.preservedFiles||[]).map(f=>f.path+' — '+f.reason).join('\n');
         if(r.mapProjects?.length)$('exportAiReport').textContent+='\n'+r.mapProjects.map(p=>p.project+': '+kb(p.bytes)+' / '+kb(p.budgetBytes)+' KB | '+p.files+' مسیر | '+p.detailedFiles+' مسیر با اطلاعات').join('\n');
@@ -469,6 +472,10 @@
         if(frame.folderOpened===false)$('exportAiStatus').textContent+=' | پوشه ذخیره شد؛ بازکردن خودکار ممکن نبود.';
         toast('نقشه پروژه ذخیره شد.');
         return true;
+      }
+      if(r.mode==='audit'){
+        const kb=n=>(Number(n||0)/1000).toFixed(2);
+        $('exportAiStatus').textContent+=' | Full Source Audit: '+kb(r.bytes)+' / '+kb(r.budgetBytes)+' KB | '+r.combinedProjects+' پروژه | '+r.dependencyFilesSkipped+' فایل عمومی/تولیدی مستثنا؛ '+(r.auditOverBudget?'هشدار: از بودجه طول عبور کرده؛ هیچ سورسی برای جا شدن حذف نشد.':'در بودجه تخمینی بایت قرار گرفت؛ تضمین مدل نیست.')+' | هر فایل سورس یکجا حفظ شده است.';
       }
       if(Number.isFinite(r.inputSourceBytes)&&r.inputSourceBytes>0){
         const saved=Math.max(0,100*(r.inputSourceBytes-r.outputSourceBytes)/r.inputSourceBytes);
@@ -488,7 +495,7 @@
       }
       if(Array.isArray(r.formats)){
         const lines=r.formats.map(f=>f.extension+' : '+f.files+' فایل | '+(f.inputBytes/1024).toFixed(1)+' → '+(f.outputBytes/1024).toFixed(1)+' KB | '+f.compacted+' فشرده');
-        if(r.includedRouteMap)lines.push('RouteMap: '+(r.routeMapInputBytes/1024).toFixed(1)+' → '+(r.routeMapOutputBytes/1024).toFixed(1)+' KB');
+        if(r.includedRouteMap)lines.push((r.mode==='audit'?'Architecture index: ':'RouteMap: ')+(r.routeMapInputBytes/1024).toFixed(1)+' → '+(r.routeMapOutputBytes/1024).toFixed(1)+' KB');
         if(r.preservedFiles?.length)lines.push('', 'نمونه فایل‌های حفظ‌شده / فشرده‌سازی محدود (حداکثر ۱۵۰):',...r.preservedFiles.map(f=>f.path+' — '+f.reason));
         $('exportAiReport').textContent=lines.join('\n');
         $('exportAiDetails').hidden=false;
@@ -504,10 +511,11 @@
   }
   async function startAiExport(){
     if(exportController||!isHttp)return;
-    const mode=$('exportAiMode').value==='map'?'map':'source';
-    const count=mode==='map'?1:Number($('exportAiCount').value);
+    const mode=['map','semantic','audit'].includes($('exportAiMode').value)?$('exportAiMode').value:'source';
+    const map=mode==='map'||mode==='semantic', budgeted=map||mode==='audit';
+    const count=map?1:Number($('exportAiCount').value);
     const projectCount=Number($('exportAiProjects').value),sharedBudget=Number($('exportAiBudget').value);
-    if(mode==='map'&&(!Number.isInteger(projectCount)||projectCount<1||projectCount>20||!Number.isInteger(sharedBudget)||sharedBudget<20000||sharedBudget>1000000)){
+    if(budgeted&&(!Number.isInteger(projectCount)||projectCount<1||projectCount>20||!Number.isInteger(sharedBudget)||sharedBudget<20000||sharedBudget>1000000)){
       $('exportAiStatus').textContent='بودجه یا تعداد پروژه نامعتبر است.';return;
     }
     if(!Number.isInteger(count)||count<1||count>1000){
@@ -524,7 +532,7 @@
     exportControls(true);
     let stream;
     try{
-      const params=new URLSearchParams({project:model.projectId,targetParts:String(count),mode,companionProject:mode==='map'?$('exportAiCompanion').value:'',projectCount:String(mode==='map'?projectCount:2),sharedBudgetBytes:String(mode==='map'?sharedBudget:90000),includeRouteMap:String($('exportAiIncludeMap').checked),excludeTests:String($('exportAiExcludeTests').checked),excludeGeneratedMetadata:String($('exportAiExcludeGenerated').checked),excludeBinaryMapPaths:String($('exportAiExcludeBinaryMap').checked),
+      const params=new URLSearchParams({project:model.projectId,targetParts:String(count),mode,companionProject:budgeted?$('exportAiCompanion').value:'',projectCount:String(budgeted?projectCount:2),sharedBudgetBytes:String(budgeted?sharedBudget:90000),includeRouteMap:String($('exportAiIncludeMap').checked),excludeTests:String($('exportAiExcludeTests').checked),excludeGeneratedMetadata:String($('exportAiExcludeGenerated').checked),excludeBinaryMapPaths:String($('exportAiExcludeBinaryMap').checked),
         excludeDirectories:$('exportAiDirs').value,excludeExtensions:$('exportAiExts').value});
       const response=await fetch(base+'/export-ai?'+params.toString(),{method:'POST',cache:'no-store',signal:controller.signal});
       if(!response.ok){

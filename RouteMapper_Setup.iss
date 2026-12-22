@@ -1,5 +1,5 @@
 #define MyAppName "RouteMapper"
-#define MyAppVersion "1.7.0"
+#define MyAppVersion "1.9.0"
 #define MyAppPublisher "Hesam"
 #define MyAppExeName "RouteMapper.exe"
 

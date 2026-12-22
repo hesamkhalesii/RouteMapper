@@ -73,11 +73,11 @@ public sealed class AiNodeCompactor : IDisposable
         AppLog.Error("Optional AI parser unavailable.", ex);
     }
 
-    public AiCompressionResult Compact(string source, string extension, CancellationToken ct)
+    public AiCompressionResult Compact(string source, string extension, CancellationToken ct, bool audit=false)
     {
         try
         {
-            using var doc = Request(source, extension, "compact", ct);
+            using var doc = Request(source, extension, audit?"audit":"compact", ct);
             var root = doc.RootElement;
             string? kind = root.GetProperty("kind").GetString();
             string? reason = root.TryGetProperty("reason", out var why) ? why.GetString() : null;
@@ -95,11 +95,11 @@ public sealed class AiNodeCompactor : IDisposable
         }
     }
 
-    internal (AiMapFact[] Facts, bool Failed) Describe(string source, string extension, CancellationToken ct)
+    internal (AiMapFact[] Facts, bool Failed) Describe(string source, string extension, CancellationToken ct, bool semantic=false)
     {
         try
         {
-            using var doc = Request(source, extension, "describe", ct);
+            using var doc = Request(source, extension, semantic?"semantic":"describe", ct);
             var root = doc.RootElement;
             var facts = root.TryGetProperty("facts", out var array)
                 ? array.EnumerateArray().Select(x => new AiMapFact(x.GetProperty("priority").GetInt32(), x.GetProperty("text").GetString() ?? "")).ToArray()

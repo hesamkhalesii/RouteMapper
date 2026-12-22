@@ -8,8 +8,8 @@ public sealed record AiExportOptions(int TargetParts = 20, string[]? ExcludeDire
 public sealed record AiExportProgress(string Phase, int Processed, int Total, int Exported, int Skipped, int Parts);
 public sealed record AiFormatReport(string Extension, int Files, long InputBytes, long OutputBytes, int Compacted, int Preserved);
 public sealed record AiPreservedFile(string Path, string Reason);
-public sealed record AiExportResult(string Folder, int Files, int Skipped, int Parts, long Bytes, int Cached, int Unreadable, long InputSourceBytes, long OutputSourceBytes, int Compacted, int Unchanged, int Unsupported, int ParserFallback, int LargePreserved, int RequestedParts, bool IncludedRouteMap, long TargetBytes, long TargetLines, long LargestPartBytes, long LargestPartLines, long EstimatedTokens, long LargestPartEstimatedTokens, AiFormatReport[] Formats, AiPreservedFile[] PreservedFiles, long RouteMapInputBytes, long RouteMapOutputBytes, string Mode = "source", int BudgetBytes = 0, int SharedBudgetBytes = 0, int ProjectCount = 1, int MapFactsIncluded = 0, int MapFactsAvailable = 0, int MapDetailedFiles = 0, int MapParserFallbacks = 0, int DependencyFilesSkipped = 0, int CombinedProjects = 1, AiMapProjectReport[]? MapProjects = null);
-public sealed record AiMapProjectReport(string Project, int Files, long BudgetBytes, long Bytes, int DetailedFiles, int CandidateFacts, int IncludedFacts, int ParserFallbacks);
+public sealed record AiExportResult(string Folder, int Files, int Skipped, int Parts, long Bytes, int Cached, int Unreadable, long InputSourceBytes, long OutputSourceBytes, int Compacted, int Unchanged, int Unsupported, int ParserFallback, int LargePreserved, int RequestedParts, bool IncludedRouteMap, long TargetBytes, long TargetLines, long LargestPartBytes, long LargestPartLines, long EstimatedTokens, long LargestPartEstimatedTokens, AiFormatReport[] Formats, AiPreservedFile[] PreservedFiles, long RouteMapInputBytes, long RouteMapOutputBytes, string Mode = "source", int BudgetBytes = 0, int SharedBudgetBytes = 0, int ProjectCount = 1, int MapFactsIncluded = 0, int MapFactsAvailable = 0, int MapDetailedFiles = 0, int MapParserFallbacks = 0, int DependencyFilesSkipped = 0, int CombinedProjects = 1, AiMapProjectReport[]? MapProjects = null, int MapLogicIncluded = 0, int MapLogicCandidates = 0, int MapSchemaIncluded = 0, int MapSchemaCandidates = 0, int MapBodiesIncluded = 0, int MapLogicFiles = 0, int MapViewIncluded = 0, bool AuditOverBudget = false, long AuditIndexBytes = 0);
+public sealed record AiMapProjectReport(string Project, int Files, long BudgetBytes, long Bytes, int DetailedFiles, int CandidateFacts, int IncludedFacts, int ParserFallbacks, int LogicIncluded = 0, int SchemaIncluded = 0, int BodiesIncluded = 0, int LogicFiles = 0);
 
 public sealed class AiProjectExporter
 {
@@ -36,7 +36,7 @@ public sealed class AiProjectExporter
 
     public static bool Valid(AiExportOptions options) =>
         options.TargetParts is >= 1 and <= MaxTargetParts &&
-        options.Mode is "source" or "map" && options.SharedBudgetBytes is >= 20000 and <= 1000000 && options.ProjectCount is >= 1 and <= 20 &&
+        options.Mode is "source" or "map" or "semantic" or "audit" && options.SharedBudgetBytes is >= 20000 and <= 1000000 && options.ProjectCount is >= 1 and <= 20 &&
         ValidList(options.ExcludeDirectories) && ValidList(options.ExcludeExtensions);
     private static bool ValidList(string[]? list) => list is null ||
         list.Length <= 100 && list.All(s => !string.IsNullOrWhiteSpace(s) && s.Length <= 100 &&
@@ -46,13 +46,25 @@ public sealed class AiProjectExporter
     public AiExportResult Export(string root, AiExportOptions options, Action<AiExportProgress>? progress, CancellationToken ct)
     {
         if (!Valid(options)) throw new ArgumentException("Invalid export options.");
-        if (options.Mode == "map") return ExportMaps([root], options, progress, ct);
+        if (options.Mode is "map" or "semantic") return ExportMaps([root], options, progress, ct);
+        return ExportSources([root],options,progress,ct);
+    }
+
+    private AiExportResult ExportSources(string[] roots, AiExportOptions options, Action<AiExportProgress>? progress, CancellationToken ct)
+    {
+        bool audit=options.Mode=="audit";
+        if(roots.Length is <1 or >2 || roots.Length>1&&(!audit||options.ProjectCount!=roots.Length))throw new ArgumentException("Invalid source export roots.");
         if (Interlocked.CompareExchange(ref _running, 1, 0) != 0) throw new InvalidOperationException("Export is already running.");
         string? staging = null;
         try
         {
-            root = PathRules.NormalizeRoot(root);
-            CheckDirectory(root);
+            roots=roots.Select(PathRules.NormalizeRoot).ToArray();
+            foreach(var r in roots)CheckDirectory(r);
+            if(roots.Length==2&&(PathRules.IsWithin(PathRules.Relative(roots[0],roots[1]))||PathRules.IsWithin(PathRules.Relative(roots[1],roots[0]))))
+                throw new ArgumentException("Choose two different, non-nested project roots.");
+            string root=roots[0];
+            var names=new Dictionary<string,string>(PathRules.Comparer);
+            foreach(string r in roots){string name=Path.GetFileName(r);if(string.IsNullOrEmpty(name))name="Root";if(names.Values.Contains(name,PathRules.Comparer))name+=" (2)";names.Add(r,name);}
             var directories = new HashSet<string>(options.ExcludeDirectories ?? [], PathRules.Comparer);
             var extensions = new HashSet<string>((options.ExcludeExtensions ?? []).Select(x => "." + x.Trim().TrimStart('.')), PathRules.Comparer);
             int dependencySkipped = 0;
@@ -60,8 +72,9 @@ public sealed class AiProjectExporter
             int skipped = 0, exported = 0, cached = 0, processed = 0, unreadable = 0;
             long inputSourceBytes = 0, outputSourceBytes = 0;
             int compacted = 0, unchanged = 0, unsupported = 0, parserFallback = 0, largePreserved = 0;
-            var files = new List<string>();
+            var files = new List<(string Root,string Path)>();
             using var node = new AiNodeCompactor();
+            var auditMaps = audit ? roots.ToDictionary(r=>r,r=>new AiProjectMapBuilder(names[r],options with {Mode="map"},new(),node),PathRules.Comparer) : null;
             var formats = new Dictionary<string, AiFormatReport>(StringComparer.OrdinalIgnoreCase);
             var preserved = new List<AiPreservedFile>();
             long mapInput = 0, mapOutput = 0;
@@ -75,7 +88,6 @@ public sealed class AiProjectExporter
                 if (reason is not null && preserved.Count < 150) preserved.Add(new(rel, reason));
             }
             var pending = new Stack<string>();
-            pending.Push(root);
             var timer = Stopwatch.StartNew();
             void Notify(string phase, int total, int parts, bool force = false)
             {
@@ -87,17 +99,20 @@ public sealed class AiProjectExporter
             }
 
             Notify("discovering", 0, 0, true);
+            foreach(string projectRoot in roots)
+            {
+            pending.Push(projectRoot);
             while (pending.TryPop(out var dir))
             {
                 ct.ThrowIfCancellationRequested();
                 try
                 {
                     CheckDirectory(dir);
-                    if (!PathRules.Comparer.Equals(dir, root)) CheckParentDirectories(root, dir);
+                    if (!PathRules.Comparer.Equals(dir, projectRoot)) CheckParentDirectories(projectRoot, dir);
                     foreach (var path in Directory.EnumerateFileSystemEntries(dir))
                     {
                         ct.ThrowIfCancellationRequested();
-                        string relative = PathRules.Relative(root, path);
+                        string relative = PathRules.Relative(projectRoot, path);
                         if (!PathRules.IsWithin(relative) || ExportIgnored(relative) || AiExportFilter.GeneratedDirectory(relative) || directories.Contains(Path.GetFileName(path)) ||
                             (options.ExcludeTests && IsTestPath(relative)) || (options.ExcludeGeneratedMetadata && IsGeneratedMetadata(relative)))
                         { skipped++; continue; }
@@ -108,25 +123,27 @@ public sealed class AiProjectExporter
                             if (attrs.HasFlag(FileAttributes.Directory)) { pending.Push(path); continue; }
                             if (ExcludedFile(path, extensions)) { skipped++; continue; }
                             // Only inspect regular files after the ancestor/link checks.
-                            CheckAncestors(root, path);
-                            string? reason = AiExportFilter.SkipFile(relative, path, options.Mode == "map");
+                            CheckAncestors(projectRoot, path);
+                            string? reason = AiExportFilter.SkipFile(relative, path, audit);
                             if (reason is not null)
                             {
                                 skipped++; dependencySkipped++;
                                 skipReasons[reason] = skipReasons.GetValueOrDefault(reason) + 1;
                                 continue;
                             }
-                            files.Add(path);
+                            files.Add((projectRoot,path));
                             Notify("discovering", files.Count, 0);
                         }
                         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                         { skipped++; unreadable++; AppLog.Error("AI export cannot inspect: " + path, ex); }
                     }
                 }
-                catch (Exception ex) when (dir != root && (ex is IOException or UnauthorizedAccessException))
+                catch (Exception ex) when (dir != projectRoot && (ex is IOException or UnauthorizedAccessException))
                 { skipped++; unreadable++; AppLog.Error("AI export cannot enumerate: " + dir, ex); }
             }
-            files.Sort(PathRules.Comparer);
+            }
+            files.Sort((a,b)=>{int compare=Array.IndexOf(roots,a.Root).CompareTo(Array.IndexOf(roots,b.Root));return compare!=0?compare:PathRules.Comparer.Compare(a.Path,b.Path);});
+            if(audit&&unreadable>0)throw new IOException("Audit cannot inspect all eligible source paths; consult the log. No incomplete output was saved.");
             ct.ThrowIfCancellationRequested();
             string output = Path.Combine(root, OutputDirectory);
             Directory.CreateDirectory(output);
@@ -135,10 +152,9 @@ public sealed class AiProjectExporter
             staging = Path.Combine(output, ".pending-" + id);
             Directory.CreateDirectory(staging);
             string final = Path.Combine(output, "Export-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + id[..8]);
-            string prefix = Path.GetFileName(root) ?? "";
-            if (string.IsNullOrEmpty(prefix)) prefix = "Root";
-            using var parts = new PartWriter(staging, options.TargetParts, ct, n => Notify("packing", files.Count, n));
-            if (options.IncludeRouteMap)
+            string prefix=names[root];
+            using var parts = new PartWriter(staging, options.TargetParts, ct, n => Notify("packing", files.Count, n),wholeFiles:audit);
+            if (options.IncludeRouteMap && !audit)
             {
                 string mapPath = Path.Combine(root, "RouteMap.md");
                 if (!File.Exists(mapPath)) throw new IOException("RouteMap.md is missing. Scan the project first or uncheck Include RouteMapper.");
@@ -166,31 +182,33 @@ public sealed class AiProjectExporter
                 }
             }
             Notify("exporting", files.Count, 0, true);
-            foreach (string path in files)
+            foreach (var item in files)
             {
                 ct.ThrowIfCancellationRequested();
-                string relative = PathRules.Relative(root, path);
+                string path=item.Path,projectRoot=item.Root;
+                string relative = PathRules.Relative(projectRoot, path);
                 // No absolute machine path in the Markdown.
-                string heading = prefix + "/" + relative;
+                string heading = names[projectRoot] + "/" + relative;
                 try
                 {
-                    CheckAncestors(root, path);
+                    CheckAncestors(projectRoot, path);
                     using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete,
                         65536, FileOptions.SequentialScan);
                     using var reader = OpenText(stream);
                     string ext = Path.GetExtension(path).ToLowerInvariant();
                     if (ext.Length == 0 && Path.GetFileName(path).StartsWith('.')) ext = Path.GetFileName(path).ToLowerInvariant();
-                    bool supported = AiNodeCompactor.Handles(ext) || ext is ".cs" or ".js" or ".mjs" or ".cjs" or ".css" or ".json" or ".jsonc" or ".xml" or ".resx" or ".csproj" or ".props" or ".targets";
+                    bool supported = audit ? AiAuditCompactor.Handles(ext) : AiNodeCompactor.Handles(ext) || ext is ".cs" or ".js" or ".mjs" or ".cjs" or ".css" or ".json" or ".jsonc" or ".xml" or ".resx" or ".csproj" or ".props" or ".targets";
                     if (stream.Length <= (supported ? ParserFileBytes : SmallFileBytes))
                     {
                         string original = ReadSmall(reader, ct);
                         if (!IsText(original.AsSpan())) { skipped++; continue; }
-                        var compression = CompactCached(original, ext, node, ct, ref cached);
+                        var compression = CompactCached(original, ext, node, ct, ref cached,audit);
+                        if(auditMaps is not null && AuditIndexPath(relative,ext))auditMaps[projectRoot].Add(relative,original,ct);
                         using var text = new StringReader(compression.Content);
                         parts.WriteFile(heading, text);
                         inputSourceBytes += Utf8.GetByteCount(original);
                         outputSourceBytes += Utf8.GetByteCount(compression.Content);
-                        Register(relative, ext, Utf8.GetByteCount(original), Utf8.GetByteCount(compression.Content), compression.Kind == AiCompressionKind.Compacted,
+                        Register(audit?heading:relative, ext, Utf8.GetByteCount(original), Utf8.GetByteCount(compression.Content), compression.Kind == AiCompressionKind.Compacted,
                             compression.Reason ?? (compression.Kind == AiCompressionKind.Compacted ? null : compression.Kind.ToString()));
                         switch (compression.Kind)
                         {
@@ -212,7 +230,7 @@ public sealed class AiProjectExporter
                         parts.WriteFile(heading, second);
                         long bytes = parts.CodeBytes - before;
                         inputSourceBytes += bytes; outputSourceBytes += bytes; largePreserved++;
-                        Register(relative, ext, bytes, bytes, false, "Large file streamed intact (per-file parser memory budget)");
+                        Register(audit?heading:relative, ext, bytes, bytes, false, "Large file streamed intact (per-file parser memory budget)");
                     }
                     exported++;
                 }
@@ -220,8 +238,21 @@ public sealed class AiProjectExporter
                 {
                     skipped++; unreadable++;
                     AppLog.Error("AI export skipped unreadable/non-text file: " + path, ex);
+                    if(audit)throw new IOException("Audit source could not be read: "+heading+". No incomplete export was saved.",ex);
                 }
                 finally { processed++; Notify("exporting", files.Count, parts.Count); }
+            }
+            if(auditMaps is not null)
+            {
+                // Each source heading is its exact relative path, so a redundant
+                // entire tree is not necessary. A small independent index adds
+                // high-value declared links, never replaces any source body.
+                var index=new StringBuilder("Full Source Audit: all eligible source bodies follow. Source headings are project-relative paths. Count code lines within each fence from 1. Audit changes only verified horizontal formatting; invalid/unsupported files stay intact. Selected links are navigation hints, not a runtime graph.\n");
+                foreach(string r in roots)index.Append(auditMaps[r].AuditIndex(12000/roots.Length,ct));
+                index.Append("Excluded: ").Append(skipped).Append(" entries (ignored subtrees counted once); ").Append(dependencySkipped).Append(" known public/generated files.\n");
+                foreach(var reason in skipReasons.OrderBy(x=>x.Key))index.Append(reason.Key).Append(": ").Append(reason.Value).Append('\n');
+                using var text=new StringReader(index.ToString());parts.WriteFile("SourceAudit-Architecture-Index (navigation only)",text,isMap:true);
+                mapOutput=Utf8.GetByteCount(index.ToString());
             }
             Notify("packing", files.Count, 0, true);
             parts.Complete();
@@ -231,7 +262,9 @@ public sealed class AiProjectExporter
             staging = null;
             return new(final, exported, skipped, parts.Count, parts.Bytes, cached, unreadable,
                 inputSourceBytes, outputSourceBytes, compacted, unchanged, unsupported, parserFallback, largePreserved,
-                options.TargetParts, options.IncludeRouteMap, parts.TargetBytes, parts.TargetLines, parts.LargestPartBytes, parts.LargestPartLines, parts.EstimatedTokens, parts.LargestPartEstimatedTokens, formats.Values.OrderByDescending(x => x.InputBytes).ToArray(), preserved.ToArray(), mapInput, mapOutput, DependencyFilesSkipped: dependencySkipped);
+                options.TargetParts, audit||options.IncludeRouteMap, parts.TargetBytes, parts.TargetLines, parts.LargestPartBytes, parts.LargestPartLines, parts.EstimatedTokens, parts.LargestPartEstimatedTokens, formats.Values.OrderByDescending(x => x.InputBytes).ToArray(), preserved.ToArray(), mapInput, mapOutput, Mode:options.Mode, BudgetBytes:audit?(roots.Length==2?options.SharedBudgetBytes:options.SharedBudgetBytes/options.ProjectCount):0,
+                SharedBudgetBytes:audit?options.SharedBudgetBytes:0,ProjectCount:audit?options.ProjectCount:1,DependencyFilesSkipped:dependencySkipped,CombinedProjects:roots.Length,
+                AuditOverBudget:audit&&parts.Bytes>(roots.Length==2?options.SharedBudgetBytes:options.SharedBudgetBytes/options.ProjectCount),AuditIndexBytes:audit?mapOutput:0);
         }
         finally
         {
@@ -249,7 +282,8 @@ public sealed class AiProjectExporter
     // One atomic Markdown output, even when the user's file ceiling is one.
     public AiExportResult ExportMaps(string[] roots, AiExportOptions options, Action<AiExportProgress>? progress, CancellationToken ct)
     {
-        if (!Valid(options) || options.Mode != "map" || roots.Length is < 1 or > 2 ||
+        if(Valid(options)&&options.Mode=="audit")return ExportSources(roots,options,progress,ct);
+        if (!Valid(options) || options.Mode is not ("map" or "semantic") || roots.Length is < 1 or > 2 ||
             roots.Length > 1 && options.ProjectCount != roots.Length) throw new ArgumentException("Invalid map export options.");
         if (Interlocked.CompareExchange(ref _running, 1, 0) != 0) throw new InvalidOperationException("Export is already running.");
         string? staging = null;
@@ -390,7 +424,10 @@ public sealed class AiProjectExporter
                 MapDetailedFiles=stats.Sum(x=>x.MapDetailedFiles),MapParserFallbacks=stats.Sum(x=>x.MapParserFallbacks),
                 PreservedFiles=stats.SelectMany((x,i)=>x.PreservedFiles.Select(f=>f with {Path=builds[i].Name+": "+f.Path})).ToArray(),
                 DependencyFilesSkipped=stats.Sum(x=>x.DependencyFilesSkipped),CombinedProjects=roots.Length,
-                MapProjects=stats.Select((x,i)=>new AiMapProjectReport(builds[i].Name,x.Files,x.BudgetBytes,x.Bytes,x.MapDetailedFiles,x.MapFactsAvailable,x.MapFactsIncluded,x.MapParserFallbacks)).ToArray()
+                MapLogicIncluded=stats.Sum(x=>x.MapLogicIncluded),MapLogicCandidates=stats.Sum(x=>x.MapLogicCandidates),
+                MapSchemaIncluded=stats.Sum(x=>x.MapSchemaIncluded),MapSchemaCandidates=stats.Sum(x=>x.MapSchemaCandidates),
+                MapBodiesIncluded=stats.Sum(x=>x.MapBodiesIncluded),MapLogicFiles=stats.Sum(x=>x.MapLogicFiles),MapViewIncluded=stats.Sum(x=>x.MapViewIncluded),
+                MapProjects=stats.Select((x,i)=>new AiMapProjectReport(builds[i].Name,x.Files,x.BudgetBytes,x.Bytes,x.MapDetailedFiles,x.MapFactsAvailable,x.MapFactsIncluded,x.MapParserFallbacks,x.MapLogicIncluded,x.MapSchemaIncluded,x.MapBodiesIncluded,x.MapLogicFiles)).ToArray()
             };
         }
         finally
@@ -400,11 +437,11 @@ public sealed class AiProjectExporter
         }
     }
 
-    private AiCompressionResult CompactCached(string source, string extension, AiNodeCompactor node, CancellationToken ct, ref int hits)
+    private AiCompressionResult CompactCached(string source, string extension, AiNodeCompactor node, CancellationToken ct, ref int hits,bool audit=false)
     {
-        string key = extension + ":" + Convert.ToHexString(SHA256.HashData(Utf8.GetBytes(source)));
+        string key = (audit?"audit:":"source:")+extension + ":" + Convert.ToHexString(SHA256.HashData(Utf8.GetBytes(source)));
         if (_cache.TryGetValue(key, out var previous)) { hits++; return previous; }
-        AiCompressionResult compact = AiSourceCompactor.CompactDetailed(source, extension, ct, node);
+        AiCompressionResult compact = audit?AiAuditCompactor.Compact(source,extension,node,ct):AiSourceCompactor.CompactDetailed(source, extension, ct, node);
         if (compact.Content.Length <= CacheChars && compact.Kind != AiCompressionKind.ParserFallback && (compact.Reason is null || !AiNodeCompactor.Handles(extension)))
         {
             if (_cachedChars + compact.Content.Length > CacheChars || _cache.Count >= 2048) { _cache.Clear(); _cachedChars = 0; }
@@ -412,6 +449,15 @@ public sealed class AiProjectExporter
             _cachedChars += compact.Content.Length;
         }
         return compact;
+    }
+
+    private static bool AuditIndexPath(string path,string ext)
+    {
+        string name=Path.GetFileName(path);
+        return ext is ".csproj" or ".props" or ".targets" || name is "package.json" or "Program.cs" or "Startup.cs" ||
+            name.StartsWith("nuxt.config.",StringComparison.OrdinalIgnoreCase) ||
+            (ext==".cs"&&(path.Contains("Controller",StringComparison.OrdinalIgnoreCase)||path.Contains("DbContext",StringComparison.OrdinalIgnoreCase)||path.Contains("Service",StringComparison.OrdinalIgnoreCase))) ||
+            ((ext is ".ts" or ".js" or ".vue" or ".mjs")&&(path.StartsWith("pages/",StringComparison.OrdinalIgnoreCase)||path.StartsWith("composables/",StringComparison.OrdinalIgnoreCase)||path.StartsWith("stores/",StringComparison.OrdinalIgnoreCase)||path.StartsWith("server/api/",StringComparison.OrdinalIgnoreCase)));
     }
 
     private static bool IsGeneratedMetadata(string relative)
@@ -601,6 +647,7 @@ public sealed class AiProjectExporter
             bool EndsWithLf, long MarkdownBytes, long Lines, long EstimatedTokens);
         private readonly string _folder, _spool;
         private readonly int _requested;
+        private readonly bool _wholeFiles;
         private readonly CancellationToken _ct;
         private readonly Action<int> _progress;
         private readonly List<Source> _sources = new();
@@ -616,9 +663,9 @@ public sealed class AiProjectExporter
         public long LargestPartEstimatedTokens { get; private set; }
         public bool WritingFile { get; private set; }
 
-        public PartWriter(string folder, int requested, CancellationToken ct, Action<int> progress)
+        public PartWriter(string folder, int requested, CancellationToken ct, Action<int> progress,bool wholeFiles=false)
         {
-            _folder = folder; _requested = requested; _ct = ct; _progress = progress;
+            _folder = folder; _requested = requested; _ct = ct; _progress = progress; _wholeFiles=wholeFiles;
             _spool = Path.Combine(folder, ".spool");
             Directory.CreateDirectory(_spool);
         }
@@ -648,7 +695,7 @@ public sealed class AiProjectExporter
 
             // The chosen count is a ceiling. Choose fewer uploads automatically:
             // a soft estimated-token packing preference, never a truncation limit.
-            var measured = _sources.Select(s => Measure(s, 0, s.Length, s.Path)).ToArray();
+            var measured = (_wholeFiles?_sources.OrderByDescending(s=>s.IsMap):_sources.AsEnumerable()).Select(s => Measure(s, 0, s.Length, s.Path)).ToArray();
             long sourceWeight = measured.Sum(f => f.MarkdownBytes);
             long tokenWeight = measured.Sum(f => f.EstimatedTokens);
             int desired = (int)Math.Min(_requested, Math.Max(1L, DivideUp(tokenWeight, 16000)));
@@ -660,7 +707,7 @@ public sealed class AiProjectExporter
                 _ct.ThrowIfCancellationRequested();
                 // RouteMap is always one unbroken block in the first output. A one-file
                 // request never artificially splits an individual source into parts.
-                long cap = desired == 1 || source.IsMap ? long.MaxValue : target;
+                long cap = desired == 1 || source.IsMap || _wholeFiles ? long.MaxValue : target;
                 if (source.Length <= cap)
                 {
                     fragments.Add(whole);

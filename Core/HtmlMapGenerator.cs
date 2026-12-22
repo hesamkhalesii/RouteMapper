@@ -50,23 +50,23 @@ public static class HtmlMapGenerator
             <div class="modal-header"><strong id="exportAiTitle">Export All Files (AI)</strong>
               <button id="exportAiClose" type="button">✕</button></div>
             <div class="export-body">
-              <p>خروجی مستقل از جستجو و فیلتر فعلی. برای تحلیل چند پروژه در DeepSeek، نقشه تحلیلی را انتخاب کنید.</p>
+              <p>خروجی مستقل از جستجو و فیلتر فعلی. برای عیب‌یابی کامل، Full Source Audit را انتخاب کنید؛ نقشه معنایی فقط گزیده‌های کد را نگه می‌دارد.</p>
               <label for="exportAiMode">نوع خروجی</label>
-              <select id="exportAiMode"><option value="map" selected>DeepSeek Free — نقشه تحلیلی پروژه</option><option value="source">سورس کاملِ اختصاصی (بدون محدودیت مجموع حجم)</option></select>
+              <select id="exportAiMode"><option value="audit" selected>Full Source Audit — همه سورس اختصاصی (پیشنهادی)</option><option value="semantic">DeepSeek Free — نقشه منطق و ساختار (گزیده)</option><option value="map">نقشه فقط ساختار پروژه</option><option value="source">سورس کاملِ اختصاصی (بدون محدودیت مجموع حجم)</option></select>
               <div id="exportAiBudgetFields">
                 <label for="exportAiCompanion">پروژه دوم (اختیاری، خروجی مشترک خودکار)</label>
                 <button id="exportAiLoadProjects" type="button">فهرست پروژه‌های اسکن‌شده</button>
                 <select id="exportAiCompanion"><option value="">فقط پروژه فعلی</option></select>
                 <small id="exportAiCompanionHint">برای خروجی مشترک، ابتدا هر دو پروژه را در RouteMapper اسکن کنید؛ سپس پروژه دیگر را انتخاب کنید.</small>
                 <label for="exportAiProjects">تعداد پروژه‌هایی که در یک گفتگوی AI ارسال می‌کنید</label>
-                <input id="exportAiProjects" type="number" min="1" max="20" step="1" value="2" inputmode="numeric">
+                <input id="exportAiProjects" type="number" min="1" max="20" step="1" value="1" inputmode="numeric">
                 <label for="exportAiBudget">بودجه مجموع پیوست‌ها (تخمینی)</label>
                 <select id="exportAiBudget"><option value="60000">۶۰ KB — محتاطانه</option><option value="75000">۷۵ KB</option><option value="90000" selected>۹۰ KB — پیشنهادی آزما</option><option value="100000">۱۰۰ KB — آزمایشی</option><option value="150000">۱۵۰ KB — سفارشی (احتمال عبور از سقف وب)</option></select>
-                <small id="exportAiBudgetHint">سهم هر پروژه: ۴۵ KB. هر پروژه را جداگانه با همین تنظیمات Export کنید و هر دو MD را در یک گفتگوی جدید ارسال کنید. سقف وب DeepSeek ثابت یا تضمین‌شده نیست.</small>
+                <small id="exportAiBudgetHint">بودجه تجربی ۹۰ KB. هر پروژه را جداگانه با همین تنظیمات Export کنید و هر دو MD را در یک گفتگوی جدید ارسال کنید. سقف وب DeepSeek ثابت یا تضمین‌شده نیست.</small>
               </div>
               <small id="exportAiSourceHint" hidden>سورس اختصاصی فشرده می‌شود، اما ممکن است از محدودیت DeepSeek عبور کند. فاصلهٔ معنادار HTML و منطق کد حفظ می‌شوند.</small>
               <label for="exportAiCount">حداکثر تعداد فایل‌های Markdown</label>
-              <input id="exportAiCount" type="number" min="1" max="1000" step="1" value="20" inputmode="numeric">
+              <input id="exportAiCount" type="number" min="1" max="1000" step="1" value="1" inputmode="numeric">
               <small>برنامه تعداد لازم را خودکار انتخاب می‌کند و از سقف عبور نمی‌کند. تعداد فایل‌ها ظرفیت کل مدل را افزایش نمی‌دهد.</small>
               <label class="export-map-option"><input id="exportAiIncludeMap" type="checkbox"> همراه با RouteMapper (نقشه فشرده)</label>
               <label class="export-map-option"><input id="exportAiExcludeBinaryMap" type="checkbox"> حذف مسیر تصاویر و باینری‌ها از نقشه</label>
@@ -76,7 +76,7 @@ public static class HtmlMapGenerator
               <input id="exportAiDirs" type="text" placeholder="vendor, logs" maxlength="1000">
               <label for="exportAiExts">پسوندهای مستثنای اضافی (با کاما)</label>
               <input id="exportAiExts" type="text" placeholder=".log, .csv" maxlength="1000">
-              <small>پوشه‌های build/dependency، فایل‌های باینری، Lockfile، Source Map و توزیع‌های شناخته‌شدهٔ عمومی (مانند Bootstrap) مستثنا هستند. فقط نام/نسخهٔ پکیج‌ها در نقشه می‌آید. نقشه بدنهٔ سورس ندارد.</small>
+              <small>پوشه‌های build/dependency، فایل‌های باینری، Lockfile، Source Map و توزیع‌های شناخته‌شدهٔ عمومی (مانند Bootstrap) مستثنا هستند. فقط نام/نسخهٔ پکیج‌ها در نقشه می‌آید. نقشه منطق، بدنه‌های کوتاه و گزیده‌های دقیق شرط/محاسبه/دیتابیس را تا سقف بودجه نگه می‌دارد؛ سورس کامل نیست.</small>
               <progress id="exportAiProgress" hidden></progress>
               <div id="exportAiStatus" class="export-status" role="status" aria-live="polite"></div>
               <details id="exportAiDetails" hidden><summary>جزئیات فشرده‌سازی و فایل‌های حفظ‌شده</summary><pre id="exportAiReport" class="export-report"></pre></details>

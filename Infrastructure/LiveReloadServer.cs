@@ -449,9 +449,9 @@ public sealed class LiveReloadServer : IDisposable
         if(companionId.Length>0)
         {
             companion=FindKnown(companionId);
-            if(companion is null||mode!="map"||projectCount!=2||PathRules.Comparer.Equals(companion.Root,known.Root))
+            if(companion is null||mode is not ("map" or "semantic" or "audit")||projectCount!=2||PathRules.Comparer.Equals(companion.Root,known.Root))
             {
-                await WriteJsonAsync(context,400,new {ok=false,reason="Choose a different previously scanned project and the two-project map mode."},context.RequestAborted);
+                await WriteJsonAsync(context,400,new {ok=false,reason="Choose a different previously scanned project and a two-project map or audit mode."},context.RequestAborted);
                 return;
             }
         }

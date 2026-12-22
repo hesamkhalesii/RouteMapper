@@ -6,7 +6,7 @@ using RouteMapper.Models;
 
 if (args.Length >= 3 && args[0] == "--export-combined-sample")
 {
-    var exported = new AiProjectExporter().ExportMaps([args[1],args[2]], new AiExportOptions(1, Mode:"map", SharedBudgetBytes:args.Length>3?int.Parse(args[3]):90000, ProjectCount:2), null, CancellationToken.None);
+    var exported = new AiProjectExporter().ExportMaps([args[1],args[2]], new AiExportOptions(1, Mode:args.Length>4?args[4]:"map", SharedBudgetBytes:args.Length>3?int.Parse(args[3]):90000, ProjectCount:2), null, CancellationToken.None);
     Console.WriteLine(JsonSerializer.Serialize(exported)); return;
 }
 
@@ -142,6 +142,90 @@ try
     Check(mapText.Contains("OrdersController.cs")&&mapText.Contains("POST[action]:Create(auth)")&&mapText.Contains("OrderService.cs")&&mapText.Contains("Reserve")&&mapText.Contains("create=POST Orders/Create")&&mapText.Contains("file-route /")&&mapText.Contains("component ProductCard"),"budget map parsed C# routes, service, TS endpoints and Vue components");
     Check(mapText.Contains("site.css")&&mapText.Contains("style rules=")&&mapText.Contains("index.html")&&mapText.Contains("tag form")&&mapText.Contains("custom.min.js")&&mapText.Contains("bootstrap@^5.3.3"),"budget map HTML/CSS facts, first-party minified JS and dependency references");
     Check(!new[]{"BOOTSTRAP_MARKER","VENDOR_MARKER","LOCK_MARKER","NODE_MARKER","MAP_MARKER","STALE_MAP_MARKER","HUGE_GENERATED_MARKER","DO_NOT_EXPORT_SECRET","bootstrap.min.js","bootstrap.min.css","20260101_AddOrder.Designer.cs"}.Any(mapText.Contains),"budget map excludes third-party bodies, generated metadata, binaries and config values");
+    // Semantic mode keeps exact AST excerpts and independently labels omissions.
+    Put(backend,"Services/PriceService.cs", """
+        class PriceService {
+          decimal Price(decimal price, int discount) {
+            if (discount < 0 || discount > 100) throw new System.ArgumentException();
+            return price - (price*discount/100);
+          }
+          async System.Threading.Tasks.Task ReserveOrder(bool ok) {
+            if (ok) {
+              for (int i=0;i<10;i++) { order.Status = 1; }
+              await repository.BeginTransactionAsync();
+              order.Total = order.Price*order.Quantity;
+              await repository.SaveChangesAsync();
+              await repository.CommitAsync();
+            } else {
+              await repository.RollbackAsync();
+              order.Status = 2;
+            }
+            var ignored = "this is a sufficiently long but ordinary descriptive sentence to force the method out of the complete body budget";
+          }
+          string Key(){var apiKey="PRIVATE_TEST_LITERAL"; return apiKey;}
+        }
+        """);
+    Put(backend,"Migrations/TestModelSnapshot.cs", """
+        class TestModelSnapshot {
+          void BuildModel(dynamic modelBuilder) {
+            modelBuilder.Entity("Example.Order", b => {
+                b.Property<long>("Id").ValueGeneratedOnAdd().HasColumnType("bigint");
+                b.Property<decimal>("Total").HasColumnType("decimal(18,2)").HasPrecision(18,2);
+                b.HasKey("Id");
+                b.HasIndex("UserId").IsUnique();
+                b.ToTable("Orders");
+            });
+            modelBuilder.Entity("Example.Order", b => {
+                b.HasOne("Example.User", "User").WithMany("Orders").HasForeignKey("UserId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+            });
+          }
+        }
+        """);
+    Put(frontend,"pages/checkout.vue","""<template><button v-if="total>0" @click="buy">Buy</button></template><script setup lang="ts">const total=(p:number,d:number)=>p-(p*d/100);const buy=()=>useApi.create();</script><style>.button {color:red;display:flex}</style>""");
+    var semanticOpts=optsMap with {Mode="semantic",SharedBudgetBytes=35000};
+    var sem=new AiProjectExporter().ExportMaps([backend,frontend],semanticOpts,null,CancellationToken.None);
+    string semText=File.ReadAllText(Directory.GetFiles(sem.Folder,"*.md").Single());
+    Check(sem.Mode=="semantic"&&sem.Parts==1&&sem.Bytes<=35000&&sem.Bytes==System.Text.Encoding.UTF8.GetByteCount(semText)&&sem.CombinedProjects==2,"semantic single MD exact combined byte budget");
+    Check(sem.MapBodiesIncluded>0&&sem.MapLogicIncluded>0&&sem.MapLogicFiles>0&&sem.MapSchemaIncluded>0&&sem.MapLogicCandidates>=sem.MapLogicIncluded&&sem.MapSchemaCandidates>=sem.MapSchemaIncluded,"semantic coverage and body/schema counters");
+    Check(semText.Contains("logic body Price@L")&&semText.Contains("discount<0||discount>100")&&semText.Contains("price-(price*discount/100)"),"semantic C# complete selected body preserves condition and exact formula");
+    Check(semText.Contains("logic part ReserveOrder@L")&&semText.Contains("order.Total=order.Price*order.Quantity")&&semText.Contains("[else ok]")&&semText.Contains("RollbackAsync"),"semantic C# partial body preserves branch context, side effect and arithmetic");
+    Check(semText.Contains("schema snapshot Example.Order")&&semText.Contains("HasKey(")&&semText.Contains("HasForeignKey(")&&semText.Contains("OnDelete(DeleteBehavior.Restrict)")&&semText.Contains("HasPrecision(18,2)"),"semantic EF model snapshot exact key FK delete and precision declarations");
+    Check(semText.Contains("logic body total@L")&&semText.Contains("p-p*d/100")&&semText.Contains("view part <button> v-if=total>0")&&semText.Contains("style part .button{color:red;display:flex}"),"semantic Vue TS formula, directive and CSS declarations");
+    Check(!semText.Contains("PRIVATE_TEST_LITERAL")&&!semText.Contains("DO_NOT_EXPORT_SECRET")&&!semText.Contains("BOOTSTRAP_MARKER")&&!semText.Contains("HUGE_GENERATED_MARKER"),"semantic excludes obvious credential literals and vendor/generated bodies");
+    Check(semText.Contains("logic part = exact selected syntax excerpt")&&semText.Contains("NOT the live database")&&semText.Contains("Semantic coverage:"),"semantic output labels unknown/incomplete runtime and schema facts");
+    var semAgain=new AiProjectExporter().ExportMaps([backend,frontend],semanticOpts,null,CancellationToken.None);
+    Check(semText==File.ReadAllText(Directory.GetFiles(semAgain.Folder,"*.md").Single()),"semantic deterministic content across repeated exports");
+    // Audit is deliberately not a bounded semantic map: exact code wins.
+    using(var auditWorker=new AiNodeCompactor())
+    {
+        string source="class A {\n    // keep  comment\n    int F(int x) { return x + 1; }\n    string S = \" a  b \";\n}\n";
+        var a=AiAuditCompactor.Compact(source,".cs",auditWorker,CancellationToken.None);
+        Check(a.Kind==AiCompressionKind.Compacted&&a.Content.Contains("// keep  comment")&&a.Content.Contains("\" a  b \"")&&AiAuditCompactor.SameLines(source,a.Content),"audit C# exact non-whitespace and line count, comments and literal");
+        string invalid="class A {\n    int X = ;\n}";
+        var b=AiAuditCompactor.Compact(invalid,".cs",auditWorker,CancellationToken.None);
+        Check(b.Kind==AiCompressionKind.ParserFallback&&b.Content==invalid&&b.Reason!.Contains("@L2:"),"audit invalid C# unchanged with diagnostic source position");
+        string directive="#if FOO\n  invalid  source\n#else\nclass A { int X = 1; }\n#endif\n";
+        var c=AiAuditCompactor.Compact(directive,".cs",auditWorker,CancellationToken.None);
+        Check(c.Content.Contains("  invalid  source")&&AiAuditCompactor.SameLines(directive,c.Content),"audit C# disabled directive source intact");
+        string json="{\n  //  comment\n  \"name\" : \" a  b \"\n}";
+        var j=AiAuditCompactor.Compact(json,".jsonc",auditWorker,CancellationToken.None);
+        Check(j.Kind==AiCompressionKind.Compacted&&j.Content.Contains("//  comment")&&j.Content.Contains("\" a  b \"")&&AiAuditCompactor.SameLines(json,j.Content),"audit JSONC comments strings and lines");
+        string unknown="  @model Test\n    <div>  text </div>";
+        Check(AiAuditCompactor.Compact(unknown,".cshtml",auditWorker,CancellationToken.None).Content==unknown,"audit Razor unsupported preserved verbatim");
+    }
+    Put(backend,"Broken.cs","class Broken {\n    int Value = ;\n}");
+    Put(frontend,"broken.ts","    const invalid = ;");
+    Put(backend,"HugeFirstParty.txt",new string('z',70000));
+    var auditOpts=optsMap with {Mode="audit",SharedBudgetBytes=20000,TargetParts=1};
+    var auditExport=new AiProjectExporter().ExportMaps([backend,frontend],auditOpts,null,CancellationToken.None);
+    var auditText=File.ReadAllText(Directory.GetFiles(auditExport.Folder,"*.md").Single());
+    Check(auditExport.Mode=="audit"&&auditExport.Parts==1&&auditExport.CombinedProjects==2&&auditExport.AuditOverBudget&&auditExport.Bytes>20000,"audit complete paired source wins over warning budget");
+    Check(auditText.StartsWith("## SourceAudit-Architecture-Index")&&auditText.Contains("create=POST Orders/Create")&&auditText.Contains("class Broken {\n    int Value = ;\n}")&&auditText.Contains("    const invalid = ;"),"audit architecture index first, frontend/backend invalid source unaltered");
+    Check(auditText.Contains(new string('z',70000))&&auditText.Contains("PRIVATE_TEST_LITERAL")&&!auditText.Contains("BOOTSTRAP_MARKER")&&!auditText.Contains("HUGE_GENERATED_MARKER"),"audit all first-party code, excludes known libraries and generated designer metadata");
+    Check(auditExport.ParserFallback>=2&&auditExport.AuditIndexBytes>0&&auditExport.Unreadable==0,"audit explicit fallback and index accounting");
+    var auditMulti=new AiProjectExporter().ExportMaps([backend,frontend],auditOpts with {TargetParts=3},null,CancellationToken.None);
+    Check(auditMulti.Parts<=3&&Directory.GetFiles(auditMulti.Folder,"*.md").Count(p=>File.ReadAllText(p).Contains(new string('z',70000)))==1,"audit maximum parts and never split individual source");
+    File.Delete(Path.Combine(backend,"HugeFirstParty.txt"));
     var singleMap=new AiProjectExporter().Export(frontend,optsMap,null,CancellationToken.None);
     Check(singleMap.Parts==1&&singleMap.BudgetBytes==10000&&singleMap.Bytes<=10000,"separate shared-budget export uses exact per-project share");
     int oldFolders=Directory.GetDirectories(Path.Combine(backend,"AI-Export")).Length;
@@ -423,6 +507,16 @@ try
             var end=last.RootElement;
             var result=end.GetProperty("result");
             Check(end.GetProperty("type").GetString()=="complete"&&result.GetProperty("combinedProjects").GetInt32()==2&&result.GetProperty("bytes").GetInt64()<=20000&&result.GetProperty("parts").GetInt32()==1&&openedFolders==2,"combined HTTP export commits one bounded MD and opens folder once");
+        }
+        using(var response=await http.PostAsync($"/export-ai?project={project}&mode=semantic&projectCount=2&sharedBudgetBytes=20000&companionProject={companionId}&targetParts=1",null))
+        {
+            using var last=JsonDocument.Parse((await response.Content.ReadAsStringAsync()).Split('\n',StringSplitOptions.RemoveEmptyEntries)[^1]);var end=last.RootElement;var result=end.GetProperty("result");
+            Check(end.GetProperty("type").GetString()=="complete"&&result.GetProperty("mode").GetString()=="semantic"&&result.GetProperty("mapLogicIncluded").GetInt32()>0&&result.GetProperty("combinedProjects").GetInt32()==2&&openedFolders==3,"semantic HTTP combined endpoint selects logic map and opens committed folder");
+        }
+        using(var response=await http.PostAsync($"/export-ai?project={project}&mode=audit&projectCount=2&sharedBudgetBytes=20000&companionProject={companionId}&targetParts=1",null))
+        {
+            using var last=JsonDocument.Parse((await response.Content.ReadAsStringAsync()).Split('\n',StringSplitOptions.RemoveEmptyEntries)[^1]);var end=last.RootElement;var result=end.GetProperty("result");
+            Check(end.GetProperty("type").GetString()=="complete"&&result.GetProperty("mode").GetString()=="audit"&&result.GetProperty("combinedProjects").GetInt32()==2&&openedFolders==4,"audit HTTP combined endpoint saves complete sources and opens folder once");
         }
     }
     finally {Directory.Delete(companionRoot,true);}

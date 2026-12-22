@@ -333,6 +333,36 @@ public static class AiSourceCompactor
         return null;
     }
 
+    // Single-line syntax excerpt for the analysis map. Never rewrite literal
+    // contents or carry conditional-compilation fragments into an "exact body".
+    // Preserve original token adjacency; remove trivia only in original gaps.
+    internal static string? CompactMapFragment(SyntaxNode node, int maxChars = 430)
+    {
+        if (node.ContainsDirectives || node.ContainsDiagnostics || node.Span.Length > maxChars * 12) return null;
+        var interpolations = node.DescendantNodesAndSelf().OfType<InterpolatedStringExpressionSyntax>()
+            .Where(x => !x.Ancestors().TakeWhile(a => a != node.Parent).Any(a => a is InterpolatedStringExpressionSyntax))
+            .ToDictionary(x => x.SpanStart);
+        var sb = new StringBuilder();
+        int previousEnd=-1;
+        string previous="";
+        foreach (var token in node.DescendantTokens(descendIntoTrivia:false))
+        {
+            if(token.IsMissing || token.Span.Length==0 || token.SpanStart<previousEnd)continue;
+            string value=token.Text;
+            int end=token.Span.End;
+            if(interpolations.TryGetValue(token.SpanStart,out var interpolation))
+            {value=interpolation.ToString();end=interpolation.Span.End;}
+            // In particular, raw/verbatim strings with significant line breaks
+            // must not be changed into a single-line map record.
+            if(value.IndexOfAny(['\r','\n','\t'])>=0)return null;
+            if(previousEnd>=0 && token.SpanStart>previousEnd && NeedsSeparator(previous,value,true))sb.Append(' ');
+            sb.Append(value);
+            if(sb.Length>maxChars)return null;
+            previousEnd=end;previous=value;
+        }
+        return sb.Length>0?sb.ToString():null;
+    }
+
     private static bool RemovableTrivia(SyntaxTrivia t) => t.Kind() is
         SyntaxKind.WhitespaceTrivia or SyntaxKind.EndOfLineTrivia or SyntaxKind.SingleLineCommentTrivia or
         SyntaxKind.MultiLineCommentTrivia or SyntaxKind.SingleLineDocumentationCommentTrivia or
